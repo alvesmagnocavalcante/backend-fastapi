@@ -1,34 +1,30 @@
 # app/dependencies.py
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from typing import Optional
-from app.services.keycloak import KeycloakService
-from app.schemas.auth import TenantInfo
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.auth import decode_token, extract_tenant_id
 
 security = HTTPBearer()
 
+class TenantContext:
+    def __init__(self, tenant_id: str, username: str, token_data: dict):
+        self.tenant_id = tenant_id
+        self.username = username
+        self.token_data = token_data
 
-async def get_current_user(
+async def get_current_tenant(
     credentials: HTTPAuthorizationCredentials = Depends(security)
-) -> TenantInfo:
-    """
-    Extrai informações do usuário e tenant do token JWT
-    """
+) -> TenantContext:
+    """Extrai informações do tenant do token JWT"""
     token = credentials.credentials
+    token_data = decode_token(token)
     
-    try:
-        user_info = KeycloakService.decode_token(token)
-        return TenantInfo(**user_info)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(e),
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-
-async def get_tenant_id(current_user: TenantInfo = Depends(get_current_user)) -> str:
-    """
-    Retorna apenas o tenant_id
-    """
-    return current_user.tenant_id
+    tenant_id = extract_tenant_id(token_data)
+    username = token_data.get("preferred_username", "unknown")
+    
+    return TenantContext(
+        tenant_id=tenant_id,
+        username=username,
+        token_data=token_data
+    )

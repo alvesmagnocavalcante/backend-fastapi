@@ -1,50 +1,64 @@
-# app/schemas/job.py
+# app/schemas.py
 from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any
 from datetime import datetime
 from uuid import UUID
 
+# Auth
+class LoginRequest(BaseModel):
+    username: str
+    password: str
 
-class JobBase(BaseModel):
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    expires_in: int
+    token_type: str = "Bearer"
+    username: str
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+# Jobs
+class JobCreate(BaseModel):
     cluster_name: str = "aap"
     job_id: str
     initiator: str
     context_id: Optional[str] = None
     approval_required: bool = False
-    metadata: Dict[str, Any] = Field(default_factory=dict)
-    artifacts: Dict[str, Any] = Field(default_factory=dict)
+    metadata: Dict[str, Any] = {}
+    artifacts: Dict[str, Any] = {}
 
-
-class JobCreate(JobBase):
-    pass
-
-
-class JobEdit(BaseModel):
+class JobUpdate(BaseModel):
     metadata: Optional[Dict[str, Any]] = None
     artifacts: Optional[Dict[str, Any]] = None
-
 
 class JobApproval(BaseModel):
     action: str = Field(..., pattern="^(approve|reject)$")
     reason: Optional[str] = None
     template_id: Optional[str] = None
 
-
-class JobResponse(JobBase):
+class JobResponse(BaseModel):
     id: UUID
     tenant_id: str
+    cluster_name: str
+    job_id: str
+    initiator: str
+    context_id: Optional[str]
     status: str
+    approval_required: bool
     approval_status: str
-    approved_by: Optional[str] = None
-    approved_at: Optional[datetime] = None
+    approved_by: Optional[str]
+    approved_at: Optional[datetime]
     created_at: datetime
     updated_at: datetime
+    metadata: Dict[str, Any]
+    artifacts: Dict[str, Any]
     
     class Config:
         from_attributes = True
 
-
-class JobStats(BaseModel):
+class StatsResponse(BaseModel):
     tenant_id: str
     total_jobs: int
     by_status: Dict[str, int]

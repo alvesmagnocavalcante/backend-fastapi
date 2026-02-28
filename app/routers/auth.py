@@ -1,44 +1,35 @@
 # app/routers/auth.py
-from fastapi import APIRouter, Depends, HTTPException, status
-from app.schemas.auth import (
-    LoginRequest,
-    TokenResponse,
-    RefreshRequest,
-    UserInfo
-)
-from app.services.keycloak import KeycloakService
-from app.dependencies import get_current_user
-from app.schemas.auth import TenantInfo
+from fastapi import APIRouter, HTTPException, status
+from app.schemas import LoginRequest, TokenResponse, RefreshRequest
+from app.auth import keycloak_login, keycloak_refresh, keycloak_logout
 
-router = APIRouter(prefix="/auth", tags=["Autenticação"])
-
+router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post("/login", response_model=TokenResponse)
 async def login(request: LoginRequest):
     """Login via Keycloak"""
-    return await KeycloakService.login(request.username, request.password)
+    data = await keycloak_login(request.username, request.password)
+    
+    return TokenResponse(
+        access_token=data["access_token"],
+        refresh_token=data["refresh_token"],
+        expires_in=data["expires_in"],
+        username=request.username
+    )
 
-
-@router.post("/refresh", response_model=TokenResponse)
-async def refresh(request: RefreshRequest):
+@router.post("/refresh")
+async def refresh_token(request: RefreshRequest):
     """Renova access token"""
-    return await KeycloakService.refresh_token(request.refresh_token)
-
+    data = await keycloak_refresh(request.refresh_token)
+    
+    return {
+        "access_token": data["access_token"],
+        "refresh_token": data["refresh_token"],
+        "expires_in": data["expires_in"]
+    }
 
 @router.post("/logout")
 async def logout(request: RefreshRequest):
-    """Logout do Keycloak"""
-    await KeycloakService.logout(request.refresh_token)
+    """Logout"""
+    await keycloak_logout(request.refresh_token)
     return {"message": "Logout realizado com sucesso"}
-
-
-@router.get("/me", response_model=UserInfo)
-async def get_user_info(current_user: TenantInfo = Depends(get_current_user)):
-    """Retorna informações do usuário autenticado"""
-    return UserInfo(
-        username=current_user.username,
-        email=current_user.email,
-        tenant_id=current_user.tenant_id,
-        realm=current_user.realm,
-        roles=current_user.roles
-    )
