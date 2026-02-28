@@ -1,7 +1,7 @@
 # app/routers/jobs.py
 from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
 from typing import List, Optional
 from uuid import UUID
 from datetime import datetime
@@ -16,31 +16,35 @@ router = APIRouter(prefix="/approvals", tags=["jobs"])
 @router.get("/", response_model=List[JobResponse])
 async def list_jobs(
     status_filter: Optional[str] = Query(None, alias="status"),
-    approval_status: Optional[str] = Query(None),
+    approval_status: Optional[str] = None,
     context_id: Optional[str] = None,
     tenant: TenantContext = Depends(get_current_tenant),
-    db: Session = Depends(get_db)
+    db: AsyncSession = Depends(get_db)
 ):
     """Lista jobs do tenant"""
-    query = db.query(AAPJob).filter(AAPJob.tenant_id == tenant.tenant_id)
+    query = select(AAPJob).where(AAPJob.tenant_id == tenant.tenant_id)
     
     if status_filter:
-        query = query.filter(AAPJob.status == status_filter)
+        query = query.where(AAPJob.status == status_filter)
     
     if approval_status:
-        query = query.filter(AAPJob.approval_status == approval_status)
+        query = query.where(AAPJob.approval_status == approval_status)
     
     if context_id:
-        query = query.filter(AAPJob.context_id == context_id)
+        query = query.where(AAPJob.context_id == context_id)
     
-    jobs = query.order_by(AAPJob.created_at.desc()).all()
+    query = query.order_by(AAPJob.created_at.desc())
+    
+    result = await db.execute(query)
+    jobs = result.scalars().all()
+    
     return jobs
 
 @router.post("/", response_model=JobResponse, status_code=status.HTTP_201_CREATED)
 async def create_job(
     job: JobCreate,
     tenant: TenantContext = Depends(get_current_tenant),
-    db: Session = Depends(get_db)
+    db: AsyncSession = Depends(get_db)
 ):
     """Cria novo job"""
     db_job = AAPJob(
@@ -53,46 +57,53 @@ async def create_job(
         db_job.approval_status = "PENDING"
     
     db.add(db_job)
-    db.commit()
-    db.refresh(db_job)
+    await db.commit()
+    await db.refresh(db_job)
     
     return db_job
 
 @router.get("/stats", response_model=StatsResponse)
 async def get_stats(
     tenant: TenantContext = Depends(get_current_tenant),
-    db: Session = Depends(get_db)
+    db: AsyncSession = Depends(get_db)
 ):
     """Estatísticas do tenant"""
-    base_query = db.query(AAPJob).filter(AAPJob.tenant_id == tenant.tenant_id)
-    
-    total = base_query.count()
+    # Total
+    total_query = select(func.count(AAPJob.id)).where(
+        AAPJob.tenant_id == tenant.tenant_id
+    )
+    result = await db.execute(total_query)
+    total = result.scalar() or 0
     
     # Por status
-    by_status = {}
-    status_counts = db.query(
+    status_query = select(
         AAPJob.status,
         func.count(AAPJob.id)
-    ).filter(
+    ).where(
         AAPJob.tenant_id == tenant.tenant_id
-    ).group_by(AAPJob.status).all()
+    ).group_by(AAPJob.status)
     
-    for status_val, count in status_counts:
-        by_status[status_val] = count
+    result = await db.execute(status_query)
+    by_status = {status_val: count for status_val, count in result.all()}
     
     # Por approval status
-    by_approval = {}
-    approval_counts = db.query(
+    approval_query = select(
         AAPJob.approval_status,
         func.count(AAPJob.id)
-    ).filter(
+    ).where(
         AAPJob.tenant_id == tenant.tenant_id
-    ).group_by(AAPJob.approval_status).all()
+    ).group_by(AAPJob.approval_status)
     
-    for approval_val, count in approval_counts:
-        by_approval[approval_val] = count
+    result = await db.execute(approval_query)
+    by_approval = {approval_val: count for approval_val, count in result.all()}
     
-    pending = base_query.filter(AAPJob.status == "AWAITING_APPROVAL").count()
+    # Pending
+    pending_query = select(func.count(AAPJob.id)).where(
+        AAPJob.tenant_id == tenant.tenant_id,
+        AAPJob.status == "AWAITING_APPROVAL"
+    )
+    result = await db.execute(pending_query)
+    pending = result.scalar() or 0
     
     return StatsResponse(
         tenant_id=tenant.tenant_id,
@@ -106,13 +117,16 @@ async def get_stats(
 async def get_job(
     job_id: UUID,
     tenant: TenantContext = Depends(get_current_tenant),
-    db: Session = Depends(get_db)
+    db: AsyncSession = Depends(get_db)
 ):
     """Detalhes do job"""
-    job = db.query(AAPJob).filter(
+    query = select(AAPJob).where(
         AAPJob.id == job_id,
         AAPJob.tenant_id == tenant.tenant_id
-    ).first()
+    )
+    
+    result = await db.execute(query)
+    job = result.scalar_one_or_none()
     
     if not job:
         raise HTTPException(
@@ -127,13 +141,16 @@ async def edit_job(
     job_id: UUID,
     updates: JobUpdate,
     tenant: TenantContext = Depends(get_current_tenant),
-    db: Session = Depends(get_db)
+    db: AsyncSession = Depends(get_db)
 ):
     """Edita job antes da aprovação"""
-    job = db.query(AAPJob).filter(
+    query = select(AAPJob).where(
         AAPJob.id == job_id,
         AAPJob.tenant_id == tenant.tenant_id
-    ).first()
+    )
+    
+    result = await db.execute(query)
+    job = result.scalar_one_or_none()
     
     if not job:
         raise HTTPException(
@@ -148,24 +165,24 @@ async def edit_job(
         )
     
     # Salva dados originais
-    if "original_data" not in job.metadata:
-        job.metadata["original_data"] = {
-            "metadata": job.metadata.copy(),
+    if "original_data" not in job.meta_data:  # ← MUDANÇA
+        job.meta_data["original_data"] = {
+            "meta_data": job.meta_data.copy(),
             "artifacts": job.artifacts.copy()
         }
-        job.metadata["edited"] = True
-        job.metadata["edited_at"] = datetime.utcnow().isoformat()
+        job.meta_data["edited"] = True
+        job.meta_data["edited_at"] = datetime.utcnow().isoformat()
     
-    if updates.metadata is not None:
-        job.metadata.update(updates.metadata)
+    if updates.meta_data is not None:  # ← MUDANÇA
+        job.meta_data.update(updates.meta_data)
     
     if updates.artifacts is not None:
         job.artifacts.update(updates.artifacts)
     
     job.updated_at = datetime.utcnow()
     
-    db.commit()
-    db.refresh(job)
+    await db.commit()
+    await db.refresh(job)
     
     return job
 
@@ -174,13 +191,16 @@ async def approval_action(
     job_id: UUID,
     approval: JobApproval,
     tenant: TenantContext = Depends(get_current_tenant),
-    db: Session = Depends(get_db)
+    db: AsyncSession = Depends(get_db)
 ):
     """Aprova ou rejeita job"""
-    job = db.query(AAPJob).filter(
+    query = select(AAPJob).where(
         AAPJob.id == job_id,
         AAPJob.tenant_id == tenant.tenant_id
-    ).first()
+    )
+    
+    result = await db.execute(query)
+    job = result.scalar_one_or_none()
     
     if not job:
         raise HTTPException(
@@ -200,12 +220,7 @@ async def approval_action(
         job.approved_by = tenant.username
         job.approved_at = datetime.utcnow()
         
-        # TODO: Integração com AAP aqui
-        # aap_response = await run_aap_workflow(...)
-        # job.status = "RUNNING"
-        # job.metadata["aap_job_id"] = aap_response["id"]
-        
-        db.commit()
+        await db.commit()
         
         return {
             "message": "Job aprovado",
@@ -220,9 +235,9 @@ async def approval_action(
         job.approved_at = datetime.utcnow()
         
         if approval.reason:
-            job.metadata["rejection_reason"] = approval.reason
+            job.meta_data["rejection_reason"] = approval.reason  # ← MUDANÇA
         
-        db.commit()
+        await db.commit()
         
         return {
             "message": "Job rejeitado",
@@ -234,13 +249,16 @@ async def approval_action(
 async def get_job_status(
     job_id: UUID,
     tenant: TenantContext = Depends(get_current_tenant),
-    db: Session = Depends(get_db)
+    db: AsyncSession = Depends(get_db)
 ):
     """Status do job no AAP"""
-    job = db.query(AAPJob).filter(
+    query = select(AAPJob).where(
         AAPJob.id == job_id,
         AAPJob.tenant_id == tenant.tenant_id
-    ).first()
+    )
+    
+    result = await db.execute(query)
+    job = result.scalar_one_or_none()
     
     if not job:
         raise HTTPException(
@@ -248,7 +266,7 @@ async def get_job_status(
             detail="Job não encontrado"
         )
     
-    aap_job_id = job.metadata.get("aap_job_id")
+    aap_job_id = job.meta_data.get("aap_job_id")  # ← MUDANÇA
     
     if not aap_job_id:
         return {
@@ -256,9 +274,6 @@ async def get_job_status(
             "status": job.status,
             "message": "Job ainda não foi executado no AAP"
         }
-    
-    # TODO: Consultar AAP
-    # aap_status = await get_aap_job_status(aap_job_id)
     
     return {
         "job_id": str(job.id),

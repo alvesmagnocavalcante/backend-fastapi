@@ -29,8 +29,8 @@ class AAPJob(Base):
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     
-    # JSON data
-    metadata = Column(JSON, default={})
+    # JSON data (RENOMEADO de metadata para meta_data)
+    meta_data = Column(JSON, default={}, name="metadata")  # ← MUDANÇA AQUI
     artifacts = Column(JSON, default={})
     
     __table_args__ = (

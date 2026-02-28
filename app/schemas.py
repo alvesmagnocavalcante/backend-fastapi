@@ -1,5 +1,5 @@
 # app/schemas.py
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional, Dict, Any
 from datetime import datetime
 from uuid import UUID
@@ -26,11 +26,11 @@ class JobCreate(BaseModel):
     initiator: str
     context_id: Optional[str] = None
     approval_required: bool = False
-    metadata: Dict[str, Any] = {}
+    meta_data: Dict[str, Any] = {}  # ← RENOMEADO
     artifacts: Dict[str, Any] = {}
 
 class JobUpdate(BaseModel):
-    metadata: Optional[Dict[str, Any]] = None
+    meta_data: Optional[Dict[str, Any]] = None  # ← RENOMEADO
     artifacts: Optional[Dict[str, Any]] = None
 
 class JobApproval(BaseModel):
@@ -39,6 +39,8 @@ class JobApproval(BaseModel):
     template_id: Optional[str] = None
 
 class JobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    
     id: UUID
     tenant_id: str
     cluster_name: str
@@ -52,11 +54,8 @@ class JobResponse(BaseModel):
     approved_at: Optional[datetime]
     created_at: datetime
     updated_at: datetime
-    metadata: Dict[str, Any]
+    meta_data: Dict[str, Any]  # ← RENOMEADO
     artifacts: Dict[str, Any]
-    
-    class Config:
-        from_attributes = True
 
 class StatsResponse(BaseModel):
     tenant_id: str
